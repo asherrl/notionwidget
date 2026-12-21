@@ -1,0 +1,135 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Date and weather</title>
+<style>
+  * { box-sizing: border-box; }
+  html { background: #191919; color-scheme: dark; }
+  body {
+    margin: 0; padding: 0; overflow: hidden;
+    background: #191919; color: #ebebea;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
+  }
+  main {
+    height: 100vh;
+    display: flex; align-items: center; justify-content: center;
+    gap: clamp(14px, 5vw, 36px);
+    font-variant-numeric: tabular-nums;
+  }
+  .day { margin: 0; font-size: clamp(18px, 5.5vw, 30px); font-weight: 600; }
+  .sub { margin: 4px 0 0; color: #9b9b9b; font-size: clamp(12px, 3.2vw, 15px); }
+  .weather {
+    display: flex; align-items: center; gap: 12px;
+    border-left: 1px solid #333; padding-left: clamp(14px, 5vw, 36px);
+  }
+  svg {
+    width: clamp(36px, 11vw, 56px); height: auto; flex: none;
+    fill: none; stroke-width: 3; stroke-linecap: round; stroke-linejoin: round;
+  }
+  .temps { margin: 0; font-size: clamp(16px, 4.8vw, 24px); white-space: nowrap; }
+  .low { color: #9b9b9b; margin-left: 8px; }
+</style>
+</head>
+<body>
+<main>
+  <div>
+    <p class="day" id="day"></p>
+    <p class="sub" id="date"></p>
+  </div>
+  <div class="weather">
+    <svg id="icon" viewBox="0 0 48 48" aria-hidden="true"></svg>
+    <div aria-live="polite">
+      <p class="temps"><span id="high">H --°</span><span class="low" id="low">L --°</span></p>
+      <p class="sub" id="cond">Loading weather</p>
+    </div>
+  </div>
+</main>
+
+<script>
+  // Default: Camden, NJ. Edit here, or add ?lat=..&lon=.. to the widget URL.
+  const params = new URLSearchParams(location.search);
+  const LAT = params.get("lat") || 39.9259;
+  const LON = params.get("lon") || -75.1196;
+
+  const SUN = '#f2c14e', CLOUD = '#b8bcc2', RAIN = '#6cb2eb';
+  const cloud = '<path stroke="' + CLOUD + '" fill="#191919" d="M14 34h21a7 7 0 0 0 1-14 11 11 0 0 0-21-2 8 8 0 0 0-1 16z"/>';
+  const sun = '<g stroke="' + SUN + '"><circle cx="24" cy="24" r="9"/><path d="M24 5v5M24 38v5M5 24h5M38 24h5M11 11l3 3M34 34l3 3M11 37l3-3M34 14l3-3"/></g>';
+  const line = (color, d) => '<path stroke="' + color + '" d="' + d + '"/>';
+  const ICONS = {
+    sunny: sun,
+    partly: '<g transform="translate(14 -4) scale(.7)">' + sun + '</g>' + cloud,
+    cloudy: cloud,
+    foggy: line(CLOUD, "M8 16h32M12 24h28M8 32h30"),
+    drizzle: cloud + line(RAIN, "M18 40v1M26 42v1M34 40v1"),
+    rainy: cloud + line(RAIN, "M18 39l-2 5M26 39l-2 5M34 39l-2 5"),
+    snowy: cloud + line('#fff', "M16 41h.1M24 44h.1M32 41h.1"),
+    stormy: cloud + line(SUN, "M26 34l-5 7h7l-4 6")
+  };
+
+  // WMO weather codes used by Open-Meteo
+  function describe(code) {
+    if (code === 0) return ["Sunny", "sunny"];
+    if (code === 1) return ["Mostly sunny", "sunny"];
+    if (code === 2) return ["Partly cloudy", "partly"];
+    if (code === 3) return ["Cloudy", "cloudy"];
+    if (code === 45 || code === 48) return ["Foggy", "foggy"];
+    if (code >= 51 && code <= 57) return ["Drizzle", "drizzle"];
+    if ((code >= 61 && code <= 67) || (code >= 80 && code <= 82)) return ["Rainy", "rainy"];
+    if ((code >= 71 && code <= 77) || code === 85 || code === 86) return ["Snowy", "snowy"];
+    if (code >= 95) return ["Thunderstorms", "stormy"];
+    return ["Cloudy", "cloudy"];
+  }
+
+  const $ = id => document.getElementById(id);
+  let timeZone;          // set from the forecast location
+  let forecastDate = ""; // date the shown forecast belongs to
+
+  const today = () => new Intl.DateTimeFormat("en-CA", { timeZone }).format(new Date());
+
+  function showDate() {
+    const now = new Date();
+    $("day").textContent = now.toLocaleDateString("en-US", { weekday: "long", timeZone });
+    $("date").textContent = now.toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric", timeZone });
+  }
+
+  async function loadWeather() {
+    const url = "https://api.open-meteo.com/v1/forecast?latitude=" + encodeURIComponent(LAT) +
+      "&longitude=" + encodeURIComponent(LON) +
+      "&daily=weather_code,temperature_2m_max,temperature_2m_min" +
+      "&temperature_unit=fahrenheit&timezone=auto&forecast_days=1";
+    try {
+      const res = await fetch(url);
+      if (!res.ok) throw new Error(res.status);
+      const data = await res.json();
+      timeZone = data.timezone;
+      forecastDate = data.daily.time[0];
+      const [label, icon] = describe(data.daily.weather_code[0]);
+      $("high").textContent = "H " + Math.round(data.daily.temperature_2m_max[0]) + "°";
+      $("low").textContent = "L " + Math.round(data.daily.temperature_2m_min[0]) + "°";
+      $("cond").textContent = label;
+      $("icon").innerHTML = ICONS[icon];
+      showDate();
+    } catch (err) {
+      // Never leave yesterday's numbers under today's date
+      if (forecastDate !== today()) {
+        $("high").textContent = "H --°";
+        $("low").textContent = "L --°";
+        $("icon").innerHTML = "";
+        $("cond").textContent = "Weather unavailable, retrying";
+      }
+    }
+  }
+
+  showDate();
+  loadWeather();
+  // Check the date every minute; refresh weather on a new day or every 30 minutes
+  let ticks = 0;
+  setInterval(() => {
+    showDate();
+    if (++ticks % 30 === 0 || forecastDate !== today()) loadWeather();
+  }, 60000);
+</script>
+</body>
+</html>
